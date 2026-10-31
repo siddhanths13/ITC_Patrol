@@ -19,6 +19,7 @@ const STATUS_LABEL: Record<string, string> = {
   reading: "Reading",
   read: "Read",
   needs_retake: "Needs retake (blurry)",
+  unread: "Not read - enter by hand",
 };
 
 function previousMonth(): string {
@@ -74,6 +75,14 @@ export function UploadView() {
       stale = true;
     };
   }, [month, load]);
+
+  // Bills are read in the background: keep refreshing until none is still being read.
+  const stillReading = bills.some((b) => b.read_status === "reading");
+  useEffect(() => {
+    if (!stillReading) return;
+    const t = setTimeout(() => refresh(month), 2000);
+    return () => clearTimeout(t);
+  }, [stillReading, bills, month, refresh]);
 
   const onBills = useCallback(
     async (accepted: File[]) => {
@@ -214,7 +223,11 @@ export function UploadView() {
                 ) : (
                   <span className="flex h-12 w-12 items-center justify-center rounded bg-zinc-100 text-xs font-medium dark:bg-zinc-800">PDF</span>
                 )}
-                <span className="min-w-0 flex-1 truncate text-sm">{b.original_name}</span>
+                <span className="min-w-0 flex-1 text-sm">
+                  <span className="block truncate">{b.original_name}</span>
+                  {b.read_status === "needs_retake" && <span className="block text-xs text-red-700 dark:text-red-400">Too blurry to read. Please upload a clearer photo.</span>}
+                  {b.read_status === "unread" && <span className="block text-xs text-amber-700 dark:text-amber-400">Could not be read automatically. Open it on the Dashboard to enter the fields.</span>}
+                </span>
                 <span className="shrink-0 rounded-full bg-zinc-100 px-2.5 py-1 text-xs dark:bg-zinc-800">
                   {STATUS_LABEL[b.read_status] ?? b.read_status}
                 </span>

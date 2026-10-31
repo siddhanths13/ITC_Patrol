@@ -38,7 +38,13 @@ function Cell({ item, column, onOpen }: { item: ResultItem; column: string; onOp
         <span className="flex h-10 w-10 items-center justify-center rounded bg-zinc-100 text-[10px] font-medium dark:bg-zinc-800">PDF</span>
       );
     case "supplier":
-      return <>{item.supplier_name ?? <span className="text-zinc-500">Unknown</span>}</>;
+      return (
+        <>
+          {item.supplier_name ?? <span className="text-zinc-500">Unknown</span>}
+          {item.read_status === "needs_retake" && <span className="ml-2 rounded-full bg-red-100 px-2 py-0.5 text-xs text-red-900 dark:bg-red-950 dark:text-red-200">Retake photo</span>}
+          {item.doubtful.length > 0 && <span className="ml-2 rounded-full bg-amber-100 px-2 py-0.5 text-xs text-amber-900 dark:bg-amber-950 dark:text-amber-200">Check fields</span>}
+        </>
+      );
     case "invoice":
       return (
         <button onClick={() => onOpen(item.invoice_id)} className="text-left font-medium text-emerald-800 underline decoration-dotted underline-offset-2 dark:text-emerald-300">

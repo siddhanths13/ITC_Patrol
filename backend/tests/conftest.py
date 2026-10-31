@@ -8,6 +8,8 @@ from sqlalchemy.pool import StaticPool
 
 from app import db as db_module
 from app.main import app
+from app.reading.deps import get_reader
+from app.reading.pipeline import BillReader
 
 
 @pytest.fixture()
@@ -24,6 +26,9 @@ def client():
             yield s
 
     app.dependency_overrides[db_module.get_db] = override
+    app.dependency_overrides[db_module.get_session_factory] = lambda: Session
+    # Never reach the real reading service from tests, whatever keys the developer has set.
+    app.dependency_overrides[get_reader] = lambda: BillReader(vision=None)
     with TestClient(app) as c:
         yield c
     app.dependency_overrides.clear()

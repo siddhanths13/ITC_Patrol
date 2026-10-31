@@ -20,18 +20,22 @@ const FIELDS = [
 ] as const;
 type FieldKey = (typeof FIELDS)[number][0];
 
+// Doubtful reads are pre-filled as suggestions, flagged so the owner checks them before saving.
 function initial(item: ResultItem): Record<FieldKey, string> {
-  return {
-    supplier_gstin: item.supplier_gstin ?? "",
-    supplier_name: item.supplier_name ?? "",
-    invoice_no: item.invoice_no ?? "",
-    invoice_date: item.invoice_date ?? "",
-    taxable: item.taxable ?? "",
-    igst: item.igst ?? "",
-    cgst: item.cgst ?? "",
-    sgst: item.sgst ?? "",
-    total: item.bill_total ?? "",
+  const current: Record<FieldKey, string | null> = {
+    supplier_gstin: item.supplier_gstin,
+    supplier_name: item.supplier_name,
+    invoice_no: item.invoice_no,
+    invoice_date: item.invoice_date,
+    taxable: item.taxable,
+    igst: item.igst,
+    cgst: item.cgst,
+    sgst: item.sgst,
+    total: item.bill_total,
   };
+  const out = {} as Record<FieldKey, string>;
+  for (const [k] of FIELDS) out[k] = current[k] ?? item.suggestions[k] ?? "";
+  return out;
 }
 
 export function BillDetail({ item, onClose, onChanged }: Props) {
@@ -122,6 +126,11 @@ export function BillDetail({ item, onClose, onChanged }: Props) {
             </button>
           </div>
         )}
+        {item.read_notes.length > 0 && (
+          <ul className="mt-3 list-disc space-y-1 rounded-lg bg-amber-50 py-2 pl-7 pr-3 text-sm text-amber-950 dark:bg-amber-950 dark:text-amber-100">
+            {item.read_notes.map((n, i) => <li key={i}>{n}</li>)}
+          </ul>
+        )}
         {error && <p role="alert" className="mt-2 text-sm text-red-700 dark:text-red-400">{error}</p>}
 
         <div className="mt-4 grid gap-4 sm:grid-cols-2">
@@ -166,7 +175,7 @@ export function BillDetail({ item, onClose, onChanged }: Props) {
         <div className="mt-6 border-t border-zinc-200 pt-4 dark:border-zinc-800">
           {!editing ? (
             <button onClick={() => { setForm(initial(item)); setEditing(true); }} className="rounded-lg border border-zinc-300 px-4 py-2 text-sm dark:border-zinc-700">
-              Correct the bill fields
+              {item.doubtful.length > 0 || item.read_status === "unread" ? "Check and enter the bill fields" : "Correct the bill fields"}
             </button>
           ) : (
             <form onSubmit={save} className="space-y-3">
@@ -174,6 +183,7 @@ export function BillDetail({ item, onClose, onChanged }: Props) {
               {FIELDS.map(([key, label]) => (
                 <label key={key} className="block text-sm font-medium">
                   {label}
+                  {item.doubtful.includes(key) && <span className="ml-2 text-xs font-normal text-amber-700 dark:text-amber-400">Doubtful read: please check</span>}
                   <input
                     value={form[key]}
                     onChange={(e) => setForm({ ...form, [key]: key === "supplier_gstin" ? e.target.value.toUpperCase() : e.target.value })}

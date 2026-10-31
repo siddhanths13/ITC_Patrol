@@ -1,16 +1,19 @@
 from dataclasses import asdict
 
-from fastapi import APIRouter, Depends, HTTPException, UploadFile
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, UploadFile
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
 from sqlalchemy import delete, func, select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, sessionmaker
 
 from app.auth.deps import current_user
-from app.db import get_db, utcnow
+from app.db import get_db, get_session_factory, utcnow
 from app.models import Gstr2bRow, Gstr2bUpload, Invoice, User
 from app.matching import service as matching
 from app.parsers import gstr2b as parser
+from app.reading.deps import get_reader
+from app.reading.pipeline import BillReader
+from app.reading.service import process_bills
 from app.uploads import service as svc
 
 router = APIRouter(prefix="/api", tags=["uploads"])
@@ -90,10 +93,17 @@ def list_bills(month: str, user: User = Depends(current_user), db: Session = Dep
 
 @router.post("/months/{month}/bills", response_model=list[BillResult])
 async def upload_bills(
-    month: str, files: list[UploadFile], user: User = Depends(current_user), db: Session = Depends(get_db)
+    month: str,
+    files: list[UploadFile],
+    background: BackgroundTasks,
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db),
+    session_factory: sessionmaker = Depends(get_session_factory),
+    reader: BillReader = Depends(get_reader),
 ):
     svc.check_month(month)
     results: list[BillResult] = []
+    saved_ids: list[int] = []
     for f in files:
         name = f.filename or "bill"
         try:
@@ -116,10 +126,14 @@ async def upload_bills(
             original_name=name[:255],
             content_type=content_type,
             file_hash=digest,
+            read_status="reading",
         )
         db.add(bill)
         db.commit()
+        saved_ids.append(bill.id)
         results.append(BillResult(name=name, outcome="saved", bill=_bill_out(bill)))
+    if saved_ids:  # B5: reading happens after the response, so the page is never blocked
+        background.add_task(process_bills, session_factory, reader, saved_ids)
     return results
 
 

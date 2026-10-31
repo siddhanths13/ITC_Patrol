@@ -15,10 +15,14 @@ dependencies = [
   "openpyxl",
   "rapidfuzz",
   "cryptography",
+  "google-genai",
+  "opencv-python-headless",
+  "pymupdf",
+  "numpy",
 ]
 
 [dependency-groups]
-dev = ["pytest", "httpx"]
+dev = ["pytest", "httpx", "pillow", "qrcode"]
 
 [tool.pytest.ini_options]
 pythonpath = ["."]

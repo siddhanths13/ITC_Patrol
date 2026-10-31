@@ -23,3 +23,8 @@ def utcnow() -> datetime:
 def get_db() -> Iterator[Session]:
     with SessionLocal() as db:
         yield db
+
+
+def get_session_factory() -> sessionmaker:
+    """FastAPI dependency for background work, which must open its own sessions. Tests override it."""
+    return SessionLocal

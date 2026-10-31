@@ -52,6 +52,10 @@ class ResultItem(BaseModel):
     suggested_gstin: str | None
     claimable: bool
     claimable_amount: Decimal
+    read_status: str
+    doubtful: list[str]  # fields read with low confidence: kept as suggestions, never used for matching
+    suggestions: dict[str, str]
+    read_notes: list[str]
 
 
 class NoBillRow(BaseModel):
@@ -91,6 +95,8 @@ def build_results(db: Session, user: User, month: str) -> Results:
         if row:
             used_rows.add(row.id)
         detail = json.loads(m.detail) if m else {}
+        read = json.loads(inv.field_confidence) if inv.field_confidence else {}
+        read_fields = read.get("fields", {})
         status = m.status if m else L.NEEDS_REVIEW
         claimable = bool(m) and service.is_claimable(status, m.owner_confirmed, row.itc_available if row else None)
         amount = (row.igst + row.cgst + row.sgst + row.cess) if (claimable and row) else ZERO
@@ -110,6 +116,10 @@ def build_results(db: Session, user: User, month: str) -> Results:
                 match_id=m.id if m else None,
                 awaiting_confirmation=bool(m) and status == L.LIKELY and m.owner_confirmed is None,
                 suggested_gstin=detail.get("suggested_gstin"), claimable=claimable, claimable_amount=amount,
+                read_status=inv.read_status,
+                doubtful=[n for n, f in read_fields.items() if not f["accepted"]],
+                suggestions={n: f["value"] for n, f in read_fields.items() if not f["accepted"]},
+                read_notes=read.get("notes", []),
             )
         )
 

@@ -23,6 +23,10 @@ export type ResultItem = {
   suggested_gstin: string | null;
   claimable: boolean;
   claimable_amount: string;
+  read_status: string;
+  doubtful: string[];
+  suggestions: Record<string, string | null>;
+  read_notes: string[];
 };
 
 export type NoBillRow = {
