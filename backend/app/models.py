@@ -1,7 +1,7 @@
 from datetime import date, datetime
 from decimal import Decimal
 
-from sqlalchemy import Boolean, Date, DateTime, ForeignKey, Integer, Numeric, String, UniqueConstraint
+from sqlalchemy import Boolean, Date, DateTime, Float, ForeignKey, Integer, Numeric, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db import Base, utcnow
@@ -45,6 +45,18 @@ class Invoice(Base):
     content_type: Mapped[str] = mapped_column(String(50))
     file_hash: Mapped[str] = mapped_column(String(64), index=True)
     read_status: Mapped[str] = mapped_column(String(20), default="uploaded")  # uploaded|reading|read|needs_retake
+    # Extracted or owner-corrected fields (null = unreadable / not entered yet).
+    supplier_gstin: Mapped[str | None] = mapped_column(String(15), nullable=True)
+    supplier_name: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    invoice_no: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    invoice_no_clean: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
+    invoice_date: Mapped[date | None] = mapped_column(Date, nullable=True)
+    taxable: Mapped[Decimal | None] = mapped_column(Numeric(14, 2), nullable=True)
+    igst: Mapped[Decimal | None] = mapped_column(Numeric(14, 2), nullable=True)
+    cgst: Mapped[Decimal | None] = mapped_column(Numeric(14, 2), nullable=True)
+    sgst: Mapped[Decimal | None] = mapped_column(Numeric(14, 2), nullable=True)
+    total: Mapped[Decimal | None] = mapped_column(Numeric(14, 2), nullable=True)
+    field_confidence: Mapped[str | None] = mapped_column(Text, nullable=True)  # JSON, filled by bill reading
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
 
 
@@ -86,3 +98,32 @@ class Gstr2bRow(Base):
     itc_available: Mapped[bool] = mapped_column(Boolean)
     reason: Mapped[str] = mapped_column(String(255), default="")
     irn: Mapped[str] = mapped_column(String(64), default="")
+
+
+class Match(Base):
+    """Result of comparing one bill with the GSTR-2B. One row per bill; recomputed on every upload."""
+
+    __tablename__ = "matches"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    invoice_id: Mapped[int] = mapped_column(ForeignKey("invoices.id", ondelete="CASCADE"), unique=True)
+    gstr2b_row_id: Mapped[int | None] = mapped_column(ForeignKey("gstr2b_rows.id", ondelete="SET NULL"), nullable=True)
+    tier: Mapped[str] = mapped_column(String(3))  # 1, 1b, 2, 3, 4, 5 or - (never compared)
+    score: Mapped[float | None] = mapped_column(Float, nullable=True)
+    status: Mapped[str] = mapped_column(String(20), index=True)
+    owner_confirmed: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
+    detail: Mapped[str] = mapped_column(Text, default="{}")  # JSON: explanation, compared values, candidates
+    checked_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
+class MatchRejection(Base):
+    """A candidate row the owner refused, so it is not proposed again."""
+
+    __tablename__ = "match_rejections"
+    __table_args__ = (UniqueConstraint("invoice_id", "gstr2b_row_id"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    invoice_id: Mapped[int] = mapped_column(ForeignKey("invoices.id", ondelete="CASCADE"))
+    gstr2b_row_id: Mapped[int] = mapped_column(ForeignKey("gstr2b_rows.id", ondelete="CASCADE"))

@@ -9,6 +9,7 @@ from sqlalchemy.orm import Session
 from app.auth.deps import current_user
 from app.db import get_db, utcnow
 from app.models import Gstr2bRow, Gstr2bUpload, Invoice, User
+from app.matching import service as matching
 from app.parsers import gstr2b as parser
 from app.uploads import service as svc
 
@@ -169,7 +170,9 @@ async def upload_gstr2b(
                 file_hash=svc.sha256(data),
             )
         )
+    matching.reset_month_rows(db, user, month)
     db.execute(delete(Gstr2bRow).where(Gstr2bRow.user_id == user.id, Gstr2bRow.month == month))
     db.add_all(Gstr2bRow(user_id=user.id, month=month, **asdict(r)) for r in parsed.rows)
     db.commit()
+    matching.run_matching(db, user, month)
     return month_status(db, user, month)

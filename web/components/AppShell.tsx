@@ -17,10 +17,11 @@ function Shell({ children }: { children: React.ReactNode }) {
 
   return (
     <div className="flex flex-1 flex-col">
-      <header className="flex items-center justify-between border-b border-zinc-200 px-4 py-3 dark:border-zinc-800">
-        <nav className="flex items-center gap-4 text-sm">
-          <span className="font-semibold">GST Credit Guardian</span>
+      <header className="flex flex-wrap items-center justify-between gap-2 border-b border-zinc-200 px-4 py-3 dark:border-zinc-800">
+        <nav className="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm">
+          <span className="whitespace-nowrap font-semibold">GST Credit Guardian</span>
           <Link href="/upload">Upload</Link>
+          <Link href="/dashboard">Dashboard</Link>
           <Link href="/settings">Settings</Link>
         </nav>
         <div className="flex items-center gap-3 text-sm">
@@ -30,7 +31,7 @@ function Shell({ children }: { children: React.ReactNode }) {
           </button>
         </div>
       </header>
-      <div className="mx-auto w-full max-w-3xl flex-1 px-4 py-6">{children}</div>
+      <div className="mx-auto w-full max-w-5xl flex-1 px-4 py-6">{children}</div>
     </div>
   );
 }

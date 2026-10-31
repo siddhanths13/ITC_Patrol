@@ -4,6 +4,7 @@ from fastapi import FastAPI
 
 from app.auth.router import router as auth_router
 from app.db import Base, engine
+from app.matching.router import router as matching_router
 from app.uploads.router import router as uploads_router
 
 
@@ -17,6 +18,7 @@ async def lifespan(_: FastAPI):
 app = FastAPI(title="GST Credit Guardian", lifespan=lifespan)
 app.include_router(auth_router)
 app.include_router(uploads_router)
+app.include_router(matching_router)
 
 
 @app.get("/api/health")
