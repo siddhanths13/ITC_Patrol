@@ -1,12 +1,15 @@
+from dataclasses import asdict
+
 from fastapi import APIRouter, Depends, HTTPException, UploadFile
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
-from sqlalchemy import func, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
 from app.auth.deps import current_user
 from app.db import get_db, utcnow
-from app.models import Gstr2bUpload, Invoice, User
+from app.models import Gstr2bRow, Gstr2bUpload, Invoice, User
+from app.parsers import gstr2b as parser
 from app.uploads import service as svc
 
 router = APIRouter(prefix="/api", tags=["uploads"])
@@ -139,6 +142,15 @@ async def upload_gstr2b(
         kind, ext = svc.sniff_gstr2b(data)
     except svc.BadUpload as e:
         raise HTTPException(422, str(e))
+    try:
+        parsed = parser.parse(data, kind)
+    except parser.ParseError as e:
+        raise HTTPException(422, str(e))
+    # Guard against the wrong file: another month's return, or another GSTIN's.
+    if parsed.period and parsed.period != month:
+        raise HTTPException(422, f"This GSTR-2B is for {parsed.period}, but you selected {month}.")
+    if parsed.recipient_gstin and parsed.recipient_gstin != user.shop_gstin:
+        raise HTTPException(422, f"This GSTR-2B belongs to GSTIN {parsed.recipient_gstin}, not your shop ({user.shop_gstin}).")
     existing = db.scalar(select(Gstr2bUpload).where(Gstr2bUpload.user_id == user.id, Gstr2bUpload.month == month))
     new_path = svc.save_file(user.id, month, data, ext, prefix="gstr2b-")
     if existing:  # B3: re-uploading replaces the old file
@@ -157,5 +169,7 @@ async def upload_gstr2b(
                 file_hash=svc.sha256(data),
             )
         )
+    db.execute(delete(Gstr2bRow).where(Gstr2bRow.user_id == user.id, Gstr2bRow.month == month))
+    db.add_all(Gstr2bRow(user_id=user.id, month=month, **asdict(r)) for r in parsed.rows)
     db.commit()
     return month_status(db, user, month)

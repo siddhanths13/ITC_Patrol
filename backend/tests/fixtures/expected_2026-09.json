@@ -1,0 +1,90 @@
+{
+  "shop_gstin": "27AAPFU0939F1ZV",
+  "month": "2026-09",
+  "bills": [
+    {
+      "file": "bill1",
+      "supplier_gstin": "27AABCE1234F1Z5",
+      "supplier_name": "Eastern Office Supplies Pvt Ltd",
+      "invoice_no": "EO/MH/7700",
+      "invoice_date": "2026-09-02",
+      "taxable": "10000.00",
+      "igst": "0.00",
+      "cgst": "900.00",
+      "sgst": "900.00",
+      "total": "11800.00",
+      "expected": "matched"
+    },
+    {
+      "file": "bill2",
+      "supplier_gstin": "27AAAFS5678K1ZN",
+      "supplier_name": "Sharma Traders",
+      "invoice_no": "ST-1042",
+      "invoice_date": "2026-09-07",
+      "taxable": "5000.00",
+      "igst": "900.00",
+      "cgst": "0.00",
+      "sgst": "0.00",
+      "total": "5900.00",
+      "expected": "matched"
+    },
+    {
+      "file": "bill3",
+      "supplier_gstin": "29AABFB4321L1ZJ",
+      "supplier_name": "Bright Packaging LLP",
+      "invoice_no": "BP/2209",
+      "invoice_date": "2026-09-09",
+      "taxable": "10000.00",
+      "igst": "0.00",
+      "cgst": "660.00",
+      "sgst": "660.00",
+      "total": "11320.00",
+      "expected": "matched"
+    },
+    {
+      "file": "bill4",
+      "supplier_gstin": "27AAAFS5678K1ZN",
+      "supplier_name": "Sharma Traders",
+      "invoice_no": "ST-1051",
+      "invoice_date": "2026-09-12",
+      "taxable": "7000.00",
+      "igst": "1260.00",
+      "cgst": "0.00",
+      "sgst": "0.00",
+      "total": "8260.00",
+      "expected": "mismatch"
+    },
+    {
+      "file": "bill5",
+      "supplier_gstin": "27AABCE1234F1Z5",
+      "supplier_name": "Eastern Office Supplies Pvt Ltd",
+      "invoice_no": "EO/MH/7790",
+      "invoice_date": "2026-09-20",
+      "taxable": "3000.00",
+      "igst": "0.00",
+      "cgst": "270.00",
+      "sgst": "270.00",
+      "total": "3540.00",
+      "expected": "pending_or_missing"
+    },
+    {
+      "file": "bill6",
+      "supplier_gstin": "27AABCE1234F1Z5",
+      "supplier_name": "Eastern Office Supplies Pvt Ltd",
+      "invoice_no": "EO-MH-7731",
+      "invoice_date": "2026-09-03",
+      "taxable": "10000.00",
+      "igst": "0.00",
+      "cgst": "900.00",
+      "sgst": "900.00",
+      "total": "11800.00",
+      "expected": "matched"
+    }
+  ],
+  "gstr2b_invoice_count": 7,
+  "gstr2b_line_count": 8,
+  "unmatched_in_2b": [
+    "ST-1060",
+    "MS/0099"
+  ]
+}

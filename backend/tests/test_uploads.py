@@ -11,6 +11,9 @@ GOOD = "27AAPFU0939F1ZV"
 JPG = b"\xff\xd8\xff\xe0" + b"fakejpegdata" * 10
 PNG = b"\x89PNG\r\n\x1a\n" + b"fakepng" * 10
 PDF = b"%PDF-1.4\n" + b"x" * 50
+FIX = Path(__file__).parent / "fixtures"
+GSTR_JSON = (FIX / "gstr2b_2026-09.json").read_bytes()
+GSTR_XLSX = (FIX / "gstr2b_2026-09.xlsx").read_bytes()
 
 
 @pytest.fixture(autouse=True)
@@ -74,18 +77,18 @@ def test_gstr2b_replace_and_lock_status(client, tmp_storage):
     st = client.get("/api/months/2026-09/status").json()
     assert st["missing"] == ["GSTR-2B"]
 
-    body = json.dumps({"data": {}}).encode()
+    body = GSTR_JSON
     r = client.put("/api/months/2026-09/gstr2b", files={"file": ("2b.json", io.BytesIO(body), "application/json")}, headers=h)
     assert r.status_code == 200 and r.json()["unlocked"] is True
     first = [p for p in (tmp_storage / "1" / "2026-09").iterdir() if p.name.startswith("gstr2b-")]
-    client.put("/api/months/2026-09/gstr2b", files={"file": ("2b-v2.json", io.BytesIO(body + b" "), "application/json")}, headers=h)
+    client.put("/api/months/2026-09/gstr2b", files={"file": ("2b-v2.json", io.BytesIO(body + b"\n"), "application/json")}, headers=h)
     second = [p for p in (tmp_storage / "1" / "2026-09").iterdir() if p.name.startswith("gstr2b-")]
     assert len(second) == 1 and second != first  # old file replaced
 
 
 def test_gstr2b_accepts_xlsx_rejects_garbage(client):
     h = signup(client)
-    ok = client.put("/api/months/2026-09/gstr2b", files={"file": ("2b.xlsx", io.BytesIO(b"PK\x03\x04rest"), "application/octet-stream")}, headers=h)
+    ok = client.put("/api/months/2026-09/gstr2b", files={"file": ("2b.xlsx", io.BytesIO(GSTR_XLSX), "application/octet-stream")}, headers=h)
     assert ok.status_code == 200 and ok.json()["gstr2b"]["kind"] == "xlsx"
     bad = client.put("/api/months/2026-09/gstr2b", files={"file": ("x.xlsx", io.BytesIO(b"not json"), "application/octet-stream")}, headers=h)
     assert bad.status_code == 422
@@ -101,3 +104,40 @@ def test_owner_cannot_open_another_owners_bill(client):
     assert client.get(f"/api/bills/{bill_id}/file").status_code == 404
     assert client.get("/api/months/2026-09/bills").json() == []
     assert client.get("/api/months/2026-09/status").json()["bills"] == 0
+
+
+def _rows(client):
+    from app import db as dbm
+    from app.models import Gstr2bRow
+
+    s = next(client.app.dependency_overrides[dbm.get_db]())
+    return s.query(Gstr2bRow).all()
+
+
+def test_gstr2b_rows_stored_and_replaced_on_reupload(client):
+    h = signup(client)
+    put = lambda data, name: client.put("/api/months/2026-09/gstr2b", files={"file": (name, io.BytesIO(data), "application/octet-stream")}, headers=h)
+    assert put(GSTR_JSON, "a.json").status_code == 200
+    assert len(_rows(client)) == 7  # 8 lines, one two-rate invoice summed
+    assert put(GSTR_XLSX, "a.xlsx").status_code == 200
+    assert len(_rows(client)) == 7  # replaced, not appended
+
+
+def test_wrong_month_and_wrong_shop_rejected(client):
+    h = signup(client)
+    put = lambda month: client.put(f"/api/months/{month}/gstr2b", files={"file": ("a.json", io.BytesIO(GSTR_JSON), "application/json")}, headers=h)
+    r = put("2026-08")
+    assert r.status_code == 422 and "2026-09" in r.json()["detail"]
+    assert client.get("/api/months/2026-08/status").json()["gstr2b"] is None  # nothing kept
+
+    client.cookies.clear()
+    h2 = client.post("/api/auth/signup", json={"email": "b@shop.in", "password": "password1", "gstin": "29AABFB4321L1Z" + gstin.check_char("29AABFB4321L1Z")})
+    h2 = {"X-CSRF-Token": h2.json()["csrf_token"]}
+    r = client.put("/api/months/2026-09/gstr2b", files={"file": ("a.json", io.BytesIO(GSTR_JSON), "application/json")}, headers=h2)
+    assert r.status_code == 422 and "not your shop" in r.json()["detail"]
+
+
+def test_unparseable_gstr2b_rejected(client):
+    h = signup(client)
+    r = client.put("/api/months/2026-09/gstr2b", files={"file": ("a.json", io.BytesIO(b'{"data": {}}'), "application/json")}, headers=h)
+    assert r.status_code == 422 and "docdata" in r.json()["detail"]
