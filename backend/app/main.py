@@ -1,0 +1,24 @@
+from contextlib import asynccontextmanager
+
+from fastapi import FastAPI
+
+from app.auth.router import router as auth_router
+from app.db import Base, engine
+from app.uploads.router import router as uploads_router
+
+
+@asynccontextmanager
+async def lifespan(_: FastAPI):
+    # Dev convenience only; Alembic migrations replace this before any real deployment.
+    Base.metadata.create_all(engine)
+    yield
+
+
+app = FastAPI(title="GST Credit Guardian", lifespan=lifespan)
+app.include_router(auth_router)
+app.include_router(uploads_router)
+
+
+@app.get("/api/health")
+def health():
+    return {"ok": True}

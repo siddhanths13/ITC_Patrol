@@ -1,0 +1,25 @@
+[project]
+name = "gst-credit-guardian"
+version = "0.1.0"
+requires-python = ">=3.12"
+dependencies = [
+  "fastapi",
+  "uvicorn[standard]",
+  "pydantic[email]",
+  "pydantic-settings",
+  "sqlalchemy>=2",
+  "alembic",
+  "argon2-cffi",
+  "python-multipart",
+  "pandas",
+  "openpyxl",
+  "rapidfuzz",
+  "cryptography",
+]
+
+[dependency-groups]
+dev = ["pytest", "httpx"]
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]
