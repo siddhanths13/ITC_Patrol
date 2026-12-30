@@ -22,6 +22,8 @@ function Shell({ children }: { children: React.ReactNode }) {
           <span className="whitespace-nowrap font-semibold">GST Credit Guardian</span>
           <Link href="/upload">Upload</Link>
           <Link href="/dashboard">Dashboard</Link>
+          <Link href="/suppliers">Supplier directory</Link>
+          <Link href="/communication">Supplier communication</Link>
           <Link href="/settings">Settings</Link>
         </nav>
         <div className="flex items-center gap-3 text-sm">

@@ -16,11 +16,11 @@ from app.reading import images, qr, quality
 from app.reading.ocr import OcrEngine
 from app.reading.vision import FIELD_NAMES, VisionError, VisionExtractor
 
-AMOUNTS = ("taxable", "igst", "cgst", "sgst", "total")
+AMOUNTS = ("taxable", "igst", "cgst", "sgst", "cess", "total")
 TAXES = ("igst", "cgst", "sgst")
 LABEL = {
     "supplier_gstin": "Supplier GSTIN", "supplier_name": "Supplier name", "invoice_no": "Invoice number",
-    "invoice_date": "Invoice date", "taxable": "Taxable value", "igst": "IGST", "cgst": "CGST", "sgst": "SGST",
+    "invoice_date": "Invoice date", "taxable": "Taxable value", "igst": "IGST", "cgst": "CGST", "sgst": "SGST", "cess": "Cess",
     "total": "Invoice total",
 }
 READ, NEEDS_RETAKE, UNREAD = "read", "needs_retake", "unread"
@@ -40,6 +40,10 @@ class ReadResult:
     fields: dict[str, Candidate] = field(default_factory=dict)
     notes: list[str] = field(default_factory=list)
     buyer_gstin: str | None = None
+    buyer_gstin_confidence: float = 0.0
+    buyer_gstin_source: str = "vision"
+    supplier_email: str | None = None
+    supplier_email_confidence: float = 0.0
 
     @property
     def doubtful(self) -> list[str]:
@@ -120,14 +124,24 @@ class BillReader:
             try:
                 got = self.vision.extract(images.to_png(page))
                 vision_fields, result.buyer_gstin = got.fields, got.buyer_gstin
+                result.buyer_gstin_confidence = got.buyer_gstin_confidence
+                result.supplier_email = got.supplier_email
+                result.supplier_email_confidence = got.supplier_email_confidence
             except VisionError as e:
                 result.notes.append(str(e))
         else:
             result.notes.append("Automatic reading is not configured, so only the QR code (if any) was read.")
 
         self._merge(result, qr_data, vision_fields)
-        if qr_data and qr_data.buyer_gstin and not result.buyer_gstin:
+        if qr_data and qr_data.buyer_gstin:
             result.buyer_gstin = qr_data.buyer_gstin
+            result.buyer_gstin_confidence = 1.0
+            result.buyer_gstin_source = "qr"
+        if result.buyer_gstin:
+            if gstin_mod.validate(result.buyer_gstin) is not None:
+                result.notes.append(f"Buyer GSTIN read from the bill ({result.buyer_gstin}) is not a valid GSTIN and needs checking.")
+                result.buyer_gstin_confidence = 0.0
+            result.buyer_gstin = clean_gstin(result.buyer_gstin)
         self._validate(result)
         if self.ocr is not None and not problem:
             self._ocr_check(result, page)
@@ -187,7 +201,8 @@ class BillReader:
             self._lower(result, list(TAXES), "The bill shows IGST together with CGST/SGST, which cannot both apply. Please check the taxes.")
         if cgst is not None and sgst is not None and abs(cgst - sgst) > one:
             self._lower(result, ["cgst", "sgst"], f"CGST ({cgst}) and SGST ({sgst}) should be equal. Please check them.")
-        taxes = [a for a in (igst, cgst, sgst) if a is not None]
+        cess = amount("cess")
+        taxes = [a for a in (igst, cgst, sgst, cess) if a is not None]
         if taxable is not None and total is not None and taxes:
             expected = taxable + sum(taxes, Decimal(0))
             if abs(expected - total) > one:

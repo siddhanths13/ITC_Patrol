@@ -1,0 +1,42 @@
+{
+  "data": {
+    "gstin": "27AAPFU0939F1ZV",
+    "rtnprd": "112026",
+    "version": "1.0",
+    "gendt": "14-12-2026",
+    "docdata": {
+      "b2b": [
+        {
+          "ctin": "27AAAFS5678K1ZN",
+          "trdnm": "Sharma Traders",
+          "supfildt": "14-12-2026",
+          "supprd": "112026",
+          "inv": [
+            {
+              "inum": "ST-1088",
+              "typ": "R",
+              "dt": "01-11-2026",
+              "val": 13570.0,
+              "pos": "27",
+              "rev": "N",
+              "itcavl": "Y",
+              "rsn": "",
+              "diffprcnt": 1,
+              "items": [
+                {
+                  "num": 1,
+                  "rt": 18,
+                  "txval": 11500.0,
+                  "igst": 2070.0,
+                  "cgst": 0.0,
+                  "sgst": 0.0,
+                  "cess": 0.0
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  }
+}

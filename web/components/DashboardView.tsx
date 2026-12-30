@@ -5,7 +5,7 @@ import { createColumnHelper, createSortedRowModel, rowSortingFeature, SortingSta
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { BillDetail } from "@/components/BillDetail";
 import { api, ApiError } from "@/lib/api";
-import { money, previousMonth, ResultItem, Results, STATUS_LABEL, STATUS_ORDER, STATUS_STYLE } from "@/lib/results";
+import { money, previousMonth, readingStatusLabel, ResultItem, Results, STATUS_LABEL, STATUS_ORDER, STATUS_STYLE } from "@/lib/results";
 
 type View = { month: string; data?: Results; error?: { status: number; message: string } };
 
@@ -39,16 +39,17 @@ function Cell({ item, column, onOpen }: { item: ResultItem; column: string; onOp
       );
     case "supplier":
       return (
-        <>
-          {item.supplier_name ?? <span className="text-zinc-500">Unknown</span>}
-          {item.read_status === "needs_retake" && <span className="ml-2 rounded-full bg-red-100 px-2 py-0.5 text-xs text-red-900 dark:bg-red-950 dark:text-red-200">Retake photo</span>}
-          {item.doubtful.length > 0 && <span className="ml-2 rounded-full bg-amber-100 px-2 py-0.5 text-xs text-amber-900 dark:bg-amber-950 dark:text-amber-200">Check fields</span>}
-        </>
+        <div className="space-y-1">
+          <div>{item.supplier_name ?? <span className="text-zinc-500">Unknown</span>}</div>
+          <div className="text-[11px] text-zinc-500">{readingStatusLabel(item)}</div>
+          {item.doubtful.length > 0 && <div className="text-[11px] text-amber-700 dark:text-amber-400">Check uncertain fields</div>}
+        </div>
       );
     case "invoice":
       return (
         <button onClick={() => onOpen(item.invoice_id)} className="text-left font-medium text-emerald-800 underline decoration-dotted underline-offset-2 dark:text-emerald-300">
-          {item.invoice_no ?? "Unreadable"}
+          <span className="block">{item.invoice_no ?? "Unreadable"}</span>
+          <span className="block max-w-48 truncate text-xs font-normal text-zinc-500">{item.original_name}</span>
         </button>
       );
     case "bill":
@@ -69,6 +70,9 @@ export function DashboardView() {
   const [status, setStatus] = useState("");
   const [sorting, setSorting] = useState<SortingState>([]);
   const [openId, setOpenId] = useState<number | null>(null);
+  const [rowBusy, setRowBusy] = useState<number | null>(null);
+  const [retryError, setRetryError] = useState("");
+  const [bulkProgress, setBulkProgress] = useState<{ total: number; processed: number; succeeded: number; failed: number; errors: string[] } | null>(null);
 
   const fetchResults = useCallback((m: string) => api<Results>(`/api/months/${m}/results`), []);
 
@@ -106,6 +110,32 @@ export function DashboardView() {
   const open = data?.items.find((i) => i.invoice_id === openId) ?? null;
   const select = "rounded-lg border border-zinc-300 bg-white px-3 py-2 text-sm dark:border-zinc-700 dark:bg-zinc-900";
 
+  async function retryAll() {
+    const candidates = (data?.items ?? []).filter((item) => item.retry_eligible);
+    if (!candidates.length) return;
+    setRetryError("");
+    setBulkProgress({ total: candidates.length, processed: 0, succeeded: 0, failed: 0, errors: [] });
+    for (const item of candidates) {
+      let success = false;
+      let message = "";
+      try {
+        const result = await api<{ success: boolean; message: string }>(`/api/invoices/${item.invoice_id}/retry-reading`, { method: "POST" });
+        success = result.success;
+        message = result.message;
+      } catch (e) {
+        message = e instanceof ApiError ? e.message : "Could not reach the server.";
+      }
+      setBulkProgress((current) => current && ({
+        ...current,
+        processed: current.processed + 1,
+        succeeded: current.succeeded + (success ? 1 : 0),
+        failed: current.failed + (success ? 0 : 1),
+        errors: success ? current.errors : [...current.errors, `${item.original_name}: ${message}`],
+      }));
+      await refresh();
+    }
+  }
+
   return (
     <section className="space-y-6">
       <div className="flex flex-wrap items-end justify-between gap-3">
@@ -129,6 +159,26 @@ export function DashboardView() {
 
       {data && (
         <>
+          <div className="flex flex-wrap items-center gap-3">
+            <button
+              disabled={!!bulkProgress && bulkProgress.processed < bulkProgress.total || !data.items.some((item) => item.retry_eligible)}
+              onClick={retryAll}
+              className="rounded-lg bg-emerald-700 px-4 py-2 text-sm font-semibold text-white disabled:opacity-50"
+            >
+              {bulkProgress && bulkProgress.processed < bulkProgress.total ? "PROCESSING READINGS" : "RETRY ALL FAILED READINGS"}
+            </button>
+            {bulkProgress && (
+              <p role="status" className="text-sm text-zinc-600 dark:text-zinc-400">
+                Processed {bulkProgress.processed} of {bulkProgress.total} · {bulkProgress.succeeded} succeeded · {bulkProgress.failed} failed
+              </p>
+            )}
+          </div>
+          {bulkProgress?.errors.length ? (
+            <ul className="space-y-1 text-sm text-red-700 dark:text-red-400" role="status">
+              {bulkProgress.errors.map((message, index) => <li key={`${index}-${message}`}>{message}</li>)}
+            </ul>
+          ) : null}
+          {retryError && <p role="alert" className="text-sm text-red-700">{retryError}</p>}
           <div className="rounded-2xl bg-emerald-700 p-5 text-white">
             <p className="text-sm opacity-90">Claimable ITC this month</p>
             <p className="mt-1 text-4xl font-semibold tracking-tight">{money(data.claimable_itc)}</p>
@@ -202,12 +252,33 @@ export function DashboardView() {
                       <tr key={r.id} className="align-middle">
                         {r.getAllCells().map((c) => <td key={c.id} className="px-3 py-2"><Cell item={r.original} column={c.column.id} onOpen={setOpenId} /></td>)}
                         <td className="px-3 py-2 text-right">
-                          {r.original.awaiting_confirmation && r.original.match_id != null && (
-                            <span className="inline-flex gap-1">
+                          <span className="inline-flex flex-wrap justify-end gap-1">
+                            {r.original.retry_eligible && (
+                              <button
+                                disabled={rowBusy === r.original.invoice_id || (!!bulkProgress && bulkProgress.processed < bulkProgress.total)}
+                                onClick={async () => {
+                                  setRowBusy(r.original.invoice_id);
+                                  setRetryError("");
+                                  try {
+                                    const result = await api<{ success: boolean; message: string }>(`/api/invoices/${r.original.invoice_id}/retry-reading`, { method: "POST" });
+                                    if (!result.success) setRetryError(`${r.original.original_name}: ${result.message}`);
+                                    await refresh();
+                                  } catch (e) {
+                                    setRetryError(e instanceof ApiError ? e.message : "Could not reach the server.");
+                                  } finally {
+                                    setRowBusy(null);
+                                  }
+                                }}
+                                className="rounded-lg border border-emerald-700 px-2.5 py-1 text-xs font-medium text-emerald-800 disabled:opacity-50 dark:text-emerald-300"
+                              >
+                                {rowBusy === r.original.invoice_id ? "PROCESSING" : "RETRY AI READING"}
+                              </button>
+                            )}
+                            {r.original.awaiting_confirmation && r.original.match_id != null && (
                               <button onClick={async () => { await api(`/api/matches/${r.original.match_id}/confirm`, { method: "POST" }); await refresh(); }} className="rounded-lg bg-emerald-700 px-2.5 py-1 text-xs font-medium text-white">Confirm</button>
-                              <button onClick={async () => { await api(`/api/matches/${r.original.match_id}/reject`, { method: "POST" }); await refresh(); }} className="rounded-lg border border-zinc-300 px-2.5 py-1 text-xs dark:border-zinc-700">Reject</button>
-                            </span>
-                          )}
+                            )}
+                            {r.original.awaiting_confirmation && r.original.match_id != null && <button onClick={async () => { await api(`/api/matches/${r.original.match_id}/reject`, { method: "POST" }); await refresh(); }} className="rounded-lg border border-zinc-300 px-2.5 py-1 text-xs dark:border-zinc-700">Reject</button>}
+                          </span>
                         </td>
                       </tr>
                     ))}

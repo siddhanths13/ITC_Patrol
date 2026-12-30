@@ -1,14 +1,17 @@
 "use client";
 
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { api, ApiError } from "@/lib/api";
-import { money, ResultItem, STATUS_LABEL, STATUS_STYLE, TIER_TEXT } from "@/lib/results";
+import { money, readingStatusLabel, ResultItem, STATUS_LABEL, STATUS_STYLE, TIER_TEXT } from "@/lib/results";
 
 type Props = { item: ResultItem; onClose: () => void; onChanged: () => Promise<void> };
+type SupplierContact = { id: number; gstin: string; name: string; emails: { id: number; email: string; verified: boolean; source: string }[] };
 
 const FIELDS = [
   ["supplier_gstin", "Supplier GSTIN"],
+  ["buyer_gstin", "Buyer GSTIN"],
   ["supplier_name", "Supplier name"],
   ["invoice_no", "Invoice number"],
   ["invoice_date", "Invoice date"],
@@ -16,6 +19,7 @@ const FIELDS = [
   ["igst", "IGST"],
   ["cgst", "CGST"],
   ["sgst", "SGST"],
+  ["cess", "Cess"],
   ["total", "Invoice total"],
 ] as const;
 type FieldKey = (typeof FIELDS)[number][0];
@@ -24,6 +28,7 @@ type FieldKey = (typeof FIELDS)[number][0];
 function initial(item: ResultItem): Record<FieldKey, string> {
   const current: Record<FieldKey, string | null> = {
     supplier_gstin: item.supplier_gstin,
+    buyer_gstin: item.buyer_gstin,
     supplier_name: item.supplier_name,
     invoice_no: item.invoice_no,
     invoice_date: item.invoice_date,
@@ -31,6 +36,7 @@ function initial(item: ResultItem): Record<FieldKey, string> {
     igst: item.igst,
     cgst: item.cgst,
     sgst: item.sgst,
+    cess: item.cess,
     total: item.bill_total,
   };
   const out = {} as Record<FieldKey, string>;
@@ -39,11 +45,15 @@ function initial(item: ResultItem): Record<FieldKey, string> {
 }
 
 export function BillDetail({ item, onClose, onChanged }: Props) {
+  const router = useRouter();
   const closeRef = useRef<HTMLButtonElement>(null);
   const [editing, setEditing] = useState(false);
   const [form, setForm] = useState(() => initial(item));
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const [supplier, setSupplier] = useState<SupplierContact | null>(null);
+  const [selectedEmail, setSelectedEmail] = useState<number | "">("");
+  const [communicationNotice, setCommunicationNotice] = useState("");
 
   useEffect(() => {
     closeRef.current?.focus();
@@ -51,6 +61,39 @@ export function BillDetail({ item, onClose, onChanged }: Props) {
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [onClose]);
+
+  useEffect(() => {
+    if (!item.supplier_gstin) return;
+    let active = true;
+    api<SupplierContact>(`/api/suppliers/by-gstin/${item.supplier_gstin}`)
+      .then((result) => { if (active) { setSupplier(result); setSelectedEmail(result.emails.find((email) => email.verified)?.id ?? ""); } })
+      .catch(() => { if (active) setSupplier(null); });
+    return () => { active = false; };
+  }, [item.supplier_gstin]);
+
+  async function prepareEmail() {
+    setBusy(true);
+    setCommunicationNotice("");
+    try {
+      if (!supplier && item.supplier_gstin) {
+        const created = await api<SupplierContact>("/api/suppliers", { method: "POST", json: { gstin: item.supplier_gstin, name: item.supplier_name || item.supplier_gstin } });
+        setSupplier(created);
+        if (item.suggestions.supplier_email) {
+          const updated = await api<SupplierContact>(`/api/suppliers/${created.id}`, { method: "PATCH", json: { email: item.suggestions.supplier_email } });
+          setSupplier(updated);
+        }
+        setCommunicationNotice("Supplier saved. Confirm a contact email in the Supplier directory before preparing a sendable draft.");
+        return;
+      }
+      const result = await api<{ id: number }>("/api/communications/generate", {
+        method: "POST",
+        json: { invoice_id: item.invoice_id, ...(selectedEmail ? { supplier_email_id: selectedEmail } : {}) },
+      });
+      router.push(`/communication?view=drafts&draft=${result.id}`);
+    } catch (e) {
+      setCommunicationNotice(e instanceof ApiError ? e.message : "Could not prepare supplier email.");
+    } finally { setBusy(false); }
+  }
 
   async function act(path: string) {
     setBusy(true);
@@ -70,7 +113,10 @@ export function BillDetail({ item, onClose, onChanged }: Props) {
     setBusy(true);
     setError("");
     const body: Record<string, string | null> = {};
-    for (const [k] of FIELDS) body[k] = form[k].trim() === "" ? null : form[k].trim();
+    const original = initial(item);
+    for (const [k] of FIELDS) {
+      if (form[k] !== original[k]) body[k] = form[k].trim() === "" ? null : form[k].trim();
+    }
     try {
       await api(`/api/bills/${item.invoice_id}/fields`, { method: "PATCH", json: body });
       setEditing(false);
@@ -108,12 +154,26 @@ export function BillDetail({ item, onClose, onChanged }: Props) {
             {STATUS_LABEL[item.status] ?? item.status}
           </span>
           <span className="text-zinc-600 dark:text-zinc-400">{TIER_TEXT[item.tier] ?? item.tier}</span>
+          <span className="rounded-full bg-zinc-100 px-2.5 py-1 text-xs font-medium dark:bg-zinc-800">{readingStatusLabel(item)}</span>
         </p>
         <p className="mt-2 text-sm">{item.explanation}</p>
         {item.suggested_gstin && (
           <p className="mt-2 rounded-lg bg-sky-50 px-3 py-2 text-sm dark:bg-sky-950">
             GSTR-2B suggests the supplier GSTIN is <span className="font-mono">{item.suggested_gstin}</span>. Confirming the match accepts it.
           </p>
+        )}
+        {item.resolution && (
+          <section className="mt-3 rounded-lg border border-emerald-300 bg-emerald-50 p-3 text-sm text-emerald-950 dark:border-emerald-800 dark:bg-emerald-950 dark:text-emerald-100">
+            <h3 className="font-semibold">Cross-period resolution</h3>
+            <p className="mt-1">
+              {item.resolution.source_month} {item.resolution.source_status} was resolved by the {item.resolution.resolution_month} GSTR-2B record on {new Date(item.resolution.resolved_at).toLocaleString()}.
+            </p>
+            <dl className="mt-2 grid grid-cols-2 gap-x-3 gap-y-1">
+              <dt>Original GSTR-2B amount</dt><dd>{money(item.resolution.original_amount)}</dd>
+              <dt>Invoice amount</dt><dd>{money(item.resolution.invoice_amount)}</dd>
+              <dt>Corrected reported amount</dt><dd>{money(item.resolution.corrected_amount)}</dd>
+            </dl>
+          </section>
         )}
 
         {item.awaiting_confirmation && item.match_id != null && (
@@ -131,7 +191,47 @@ export function BillDetail({ item, onClose, onChanged }: Props) {
             {item.read_notes.map((n, i) => <li key={i}>{n}</li>)}
           </ul>
         )}
+        {item.supplier_gstin && ["mismatch", "missing", "pending"].includes(item.status) && !item.resolution && (
+          <section className="mt-3 border-y border-zinc-200 py-3 text-sm dark:border-zinc-800">
+            <p className="font-medium">SUPPLIER: {item.supplier_name ?? "Unknown supplier"}</p>
+            <p className="font-mono text-xs">GSTIN: {item.supplier_gstin}</p>
+            {supplier?.emails.length ? (
+              <label className="mt-2 block max-w-sm text-xs text-zinc-600 dark:text-zinc-400">
+                Supplier email
+                <select value={selectedEmail} onChange={(event) => setSelectedEmail(Number(event.target.value))} className="mt-1 w-full rounded-md border border-zinc-300 bg-white px-2 py-2 text-sm dark:border-zinc-700 dark:bg-zinc-900">
+                  <option value="">Choose verified address</option>
+                  {supplier.emails.map((email) => <option key={email.id} value={email.id} disabled={!email.verified}>{email.email}{email.verified ? " · verified" : " · unverified"}</option>)}
+                </select>
+              </label>
+            ) : item.suggestions.supplier_email ? (
+              <p className="mt-1 text-xs text-amber-700">Invoice shows {item.suggestions.supplier_email}; save and confirm it in the Supplier directory.</p>
+            ) : <p className="mt-1 text-xs text-zinc-500">No supplier email saved. Add one in the Supplier directory.</p>}
+            {communicationNotice && <p role="status" className="mt-2 text-xs text-amber-700">{communicationNotice}</p>}
+            <button disabled={busy || (supplier !== null && !selectedEmail)} onClick={() => void prepareEmail()} className="mt-2 rounded-md bg-emerald-700 px-3 py-2 text-xs font-medium text-white disabled:opacity-50">VIEW EMAIL</button>
+          </section>
+        )}
         {error && <p role="alert" className="mt-2 text-sm text-red-700 dark:text-red-400">{error}</p>}
+        {item.retry_eligible && (
+          <button
+            disabled={busy}
+            onClick={async () => {
+              setBusy(true);
+              setError("");
+              try {
+                const result = await api<{ success: boolean; message: string }>(`/api/invoices/${item.invoice_id}/retry-reading`, { method: "POST" });
+                if (!result.success) setError(result.message);
+                await onChanged();
+              } catch (e) {
+                setError(e instanceof ApiError ? e.message : "Could not reach the server.");
+              } finally {
+                setBusy(false);
+              }
+            }}
+            className="mt-3 rounded-lg bg-emerald-700 px-4 py-2 text-sm font-medium text-white disabled:opacity-60"
+          >
+            {busy ? "PROCESSING" : "RETRY AI READING"}
+          </button>
+        )}
 
         <div className="mt-4 grid gap-4 sm:grid-cols-2">
           <div>
@@ -186,9 +286,9 @@ export function BillDetail({ item, onClose, onChanged }: Props) {
                   {item.doubtful.includes(key) && <span className="ml-2 text-xs font-normal text-amber-700 dark:text-amber-400">Doubtful read: please check</span>}
                   <input
                     value={form[key]}
-                    onChange={(e) => setForm({ ...form, [key]: key === "supplier_gstin" ? e.target.value.toUpperCase() : e.target.value })}
+                    onChange={(e) => setForm({ ...form, [key]: ["supplier_gstin", "buyer_gstin"].includes(key) ? e.target.value.toUpperCase() : e.target.value })}
                     type={key === "invoice_date" ? "date" : "text"}
-                    inputMode={["taxable", "igst", "cgst", "sgst", "total"].includes(key) ? "decimal" : undefined}
+                    inputMode={["taxable", "igst", "cgst", "sgst", "cess", "total"].includes(key) ? "decimal" : undefined}
                     className={input}
                   />
                 </label>

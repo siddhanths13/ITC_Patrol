@@ -23,6 +23,48 @@ class Settings(BaseSettings):
     blur_min_sharpness: float = 60.0  # Laplacian variance at 1000px width; below = "needs retake"
     min_image_side_px: int = 400
 
+    # Gmail API OAuth. Secrets are read only by the backend and never returned to clients.
+    gmail_client_id: str | None = Field(
+        default=None,
+        validation_alias=AliasChoices("GCG_GOOGLE_CLIENT_ID", "GCG_GMAIL_CLIENT_ID", "GOOGLE_CLIENT_ID", "GMAIL_CLIENT_ID"),
+    )
+    gmail_client_secret: str | None = Field(
+        default=None,
+        validation_alias=AliasChoices("GCG_GOOGLE_CLIENT_SECRET", "GCG_GMAIL_CLIENT_SECRET", "GOOGLE_CLIENT_SECRET", "GMAIL_CLIENT_SECRET"),
+    )
+    gmail_redirect_uri: str | None = Field(
+        default=None,
+        validation_alias=AliasChoices("GCG_GOOGLE_REDIRECT_URI", "GCG_GMAIL_REDIRECT_URI", "GOOGLE_REDIRECT_URI", "GMAIL_REDIRECT_URI"),
+    )
+    gmail_token_encryption_key: str | None = Field(
+        default=None,
+        validation_alias=AliasChoices("GCG_TOKEN_ENCRYPTION_KEY", "GCG_GMAIL_TOKEN_ENCRYPTION_KEY", "TOKEN_ENCRYPTION_KEY", "GMAIL_TOKEN_ENCRYPTION_KEY"),
+    )
+    public_base_url: str = Field(
+        default="http://localhost:3000",
+        validation_alias=AliasChoices("GCG_FRONTEND_URL", "GCG_PUBLIC_BASE_URL", "FRONTEND_URL", "PUBLIC_BASE_URL"),
+    )
+
+    @property
+    def google_client_id(self) -> str | None:
+        return self.gmail_client_id
+
+    @property
+    def google_client_secret(self) -> str | None:
+        return self.gmail_client_secret
+
+    @property
+    def google_redirect_uri(self) -> str | None:
+        return self.gmail_redirect_uri
+
+    @property
+    def token_encryption_key(self) -> str | None:
+        return self.gmail_token_encryption_key
+
+    @property
+    def frontend_url(self) -> str:
+        return self.public_base_url
+
     # Matching tolerances (spec section 4) - kept in one place so they can be tuned.
     amount_tolerance_rupees: float = 1.0
     date_window_days: int = 7

@@ -7,6 +7,8 @@ import pytest
 
 from app import gstin as gstin_mod
 from app.config import settings
+from app.db import get_session_factory
+from app.models import CrossPeriodResolution, Invoice, Match
 
 FIX = Path(__file__).parent / "fixtures"
 EXPECTED = json.loads((FIX / "expected_2026-09.json").read_text())
@@ -112,8 +114,15 @@ def test_dashboard_locked_until_both_uploaded(client):
 def _oct_doc(rows):
     doc = json.loads(GSTR_SEP)
     doc["data"]["rtnprd"] = "102026"
-    s1 = doc["data"]["docdata"]["b2b"][0]
-    doc["data"]["docdata"]["b2b"] = [{**s1, "inv": rows}] if rows else []
+    suppliers = {supplier["ctin"]: supplier for supplier in doc["data"]["docdata"]["b2b"]}
+    grouped = {gstin: [] for gstin in suppliers}
+    for row in rows:
+        value = dict(row)
+        supplier_gstin = value.pop("_ctin", doc["data"]["docdata"]["b2b"][0]["ctin"])
+        grouped[supplier_gstin].append(value)
+    doc["data"]["docdata"]["b2b"] = [
+        {**suppliers[gstin], "inv": invoices} for gstin, invoices in grouped.items() if invoices
+    ]
     return json.dumps(doc).encode()
 
 
@@ -125,8 +134,85 @@ def test_pending_becomes_missing_then_closes_when_filed_later(client):
     filed = {"inum": "EO/MH/7790", "typ": "R", "dt": "20-09-2026", "val": 3540.0, "itcavl": "Y", "rsn": "",
              "items": [{"num": 1, "rt": 18, "txval": 3000.0, "igst": 0.0, "cgst": 270.0, "sgst": 270.0, "cess": 0.0}]}
     put_2b(client, h, _oct_doc([filed]), month="2026-10")  # supplier files late
-    closed = by_inv(results(client))["EO/MH/7790"]
-    assert closed["status"] == "matched" and closed["claimable"] is True  # D8: closes by itself
+    month_results = results(client)
+    closed = by_inv(month_results)["EO/MH/7790"]
+    assert closed["status"] == "reported_later" and closed["claimable"] is True
+    assert closed["resolution"]["source_month"] == "2026-09"
+    assert closed["resolution"]["resolution_month"] == "2026-10"
+
+
+def test_september_mismatch_is_resolved_by_october_with_audit_history(client):
+    h, ids = setup_sep(client)
+    before = by_inv(results(client))["ST-1051"]
+    original_match_id = before["match_id"]
+    original_compared = before["compared"]
+    correction = {
+        "_ctin": "27AAAFS5678K1ZN", "inum": "ST-1051", "typ": "R", "dt": "12-09-2026",
+        "val": 8260.0, "itcavl": "Y", "rsn": "",
+        "items": [{"num": 1, "rt": 18, "txval": 7000.0, "igst": 1260.0, "cgst": 0.0, "sgst": 0.0, "cess": 0.0}],
+    }
+    invoice_count_before = len(client.get("/api/months/2026-09/bills").json())
+    put_2b(client, h, _oct_doc([correction]), month="2026-10")
+
+    month_results = results(client)
+    resolved = by_inv(month_results)["ST-1051"]
+    assert resolved["status"] == "resolved_mismatch"
+    assert resolved["claimable"] is True
+    assert resolved["match_id"] == original_match_id
+    assert resolved["compared"] == original_compared
+    assert resolved["resolution"]["original_amount"] == "7670.00"
+    assert resolved["resolution"]["invoice_amount"] == "8260.00"
+    assert resolved["resolution"]["corrected_amount"] == "8260.00"
+    assert resolved["resolution"]["resolution_month"] == "2026-10"
+    assert resolved["resolution"]["resolved_at"]
+    assert resolved["resolution"]["evidence"]["original"]["status"] == "mismatch"
+    assert resolved["resolution"]["evidence"]["correction"]["row_id"]
+    assert month_results["summary"]["mismatch"]["count"] == 0
+    assert month_results["summary"]["resolved_mismatch"]["count"] == 1
+    assert Decimal(month_results["claimable_itc"]) == Decimal("7080.00")
+    assert len(client.get("/api/months/2026-09/bills").json()) == invoice_count_before
+
+    factory = client.app.dependency_overrides[get_session_factory]()
+    with factory() as db:
+        match = db.get(Match, original_match_id)
+        assert match.status == "mismatch"
+        assert db.query(CrossPeriodResolution).filter_by(invoice_id=ids["bill4"]).count() == 1
+
+
+def test_mismatch_stays_unresolved_when_later_amount_is_still_wrong(client):
+    h, _ = setup_sep(client)
+    incorrect = {
+        "_ctin": "27AAAFS5678K1ZN", "inum": "ST-1051", "typ": "R", "dt": "12-09-2026",
+        "val": 8200.0, "itcavl": "Y", "rsn": "",
+        "items": [{"num": 1, "rt": 18, "txval": 7000.0, "igst": 1200.0, "cgst": 0.0, "sgst": 0.0, "cess": 0.0}],
+    }
+    put_2b(client, h, _oct_doc([incorrect]), month="2026-10")
+
+    row = by_inv(results(client))["ST-1051"]
+    assert row["status"] == "mismatch"
+    assert row["resolution"] is None
+    assert next(diff for diff in row["compared"] if diff["field"] == "invoice total")["gstr2b"] == "7670.00"
+
+
+def test_one_later_record_cannot_resolve_two_historical_invoices(client):
+    h, _ = setup_sep(client)
+    spec = next(bill for bill in EXPECTED["bills"] if bill["invoice_no"] == "ST-1051")
+    duplicate_id = upload_bill(client, h, 99, month="2026-08")
+    fill(client, h, duplicate_id, spec)
+    correction = {
+        "_ctin": "27AAAFS5678K1ZN", "inum": "ST-1051", "typ": "R", "dt": "12-09-2026",
+        "val": 8260.0, "itcavl": "Y", "rsn": "",
+        "items": [{"num": 1, "rt": 18, "txval": 7000.0, "igst": 1260.0, "cgst": 0.0, "sgst": 0.0, "cess": 0.0}],
+    }
+    put_2b(client, h, _oct_doc([correction]), month="2026-10")
+
+    factory = client.app.dependency_overrides[get_session_factory]()
+    with factory() as db:
+        invoice_count = db.query(Invoice).filter_by(user_id=1).count()
+        resolutions = db.query(CrossPeriodResolution).filter_by(user_id=1).all()
+        assert invoice_count == 7
+        assert len(resolutions) == 1
+        assert resolutions[0].invoice_id != duplicate_id
 
 
 def test_rerunning_earlier_month_keeps_missing(client):

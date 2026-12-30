@@ -11,7 +11,7 @@ from google.genai import errors as genai_errors
 from google.genai import types
 from pydantic import BaseModel, Field, ValidationError
 
-FIELD_NAMES = ("supplier_gstin", "supplier_name", "invoice_no", "invoice_date", "taxable", "igst", "cgst", "sgst", "total")
+FIELD_NAMES = ("supplier_gstin", "supplier_name", "invoice_no", "invoice_date", "taxable", "igst", "cgst", "sgst", "cess", "total")
 
 SYSTEM_PROMPT = """You transcribe fields from a photo or scan of an Indian GST tax invoice.
 
@@ -25,10 +25,11 @@ Rules:
 - supplier_gstin is the GSTIN of the seller who issued the invoice (not the buyer / "bill to" party). Return it
   exactly as printed, uppercase, no spaces. The buyer's GSTIN goes in buyer_gstin.
 - supplier_name is the seller's trade or legal name as printed.
+- supplier_email is an email address printed on the invoice. Return null unless the complete address is clearly visible; never infer or construct an address.
 - invoice_no is the invoice number exactly as printed, including any / or - characters.
 - invoice_date is the invoice date as YYYY-MM-DD. Indian invoices write day first (dd-mm-yyyy). If the day and
   month cannot be told apart, return null.
-- taxable is the total taxable value before tax. igst, cgst and sgst are the total tax amounts of each kind for
+- taxable is the total taxable value before tax. igst, cgst, sgst and cess are the total tax amounts of each kind for
   the whole invoice (use null for a kind that is not on the invoice). total is the final invoice value.
 - All amounts are plain numbers in rupees: no commas, no currency symbol.
 - confidence is your honest certainty from 0.0 to 1.0 that the value is exactly what is printed."""
@@ -45,12 +46,14 @@ class BillExtraction(BaseModel):
     supplier_gstin: Cell = Cell()
     buyer_gstin: Cell = Cell()
     supplier_name: Cell = Cell()
+    supplier_email: Cell = Cell()
     invoice_no: Cell = Cell()
     invoice_date: Cell = Cell()
     taxable: Cell = Cell()
     igst: Cell = Cell()
     cgst: Cell = Cell()
     sgst: Cell = Cell()
+    cess: Cell = Cell()
     total: Cell = Cell()
 
 
@@ -58,6 +61,9 @@ class BillExtraction(BaseModel):
 class VisionRead:
     fields: dict[str, tuple[str | None, float]]  # name -> (value, confidence)
     buyer_gstin: str | None
+    buyer_gstin_confidence: float = 1.0
+    supplier_email: str | None = None
+    supplier_email_confidence: float = 0.0
 
 
 class VisionError(Exception):
@@ -80,9 +86,14 @@ def parse_response(text: str | None) -> VisionRead:
         parsed = BillExtraction.model_validate_json(text)
     except ValidationError:
         raise VisionError("The reading service returned an unexpected answer.")
+    buyer, buyer_confidence = _clean(parsed.buyer_gstin)
+    supplier_email, supplier_email_confidence = _clean(parsed.supplier_email)
     return VisionRead(
         fields={name: _clean(getattr(parsed, name)) for name in FIELD_NAMES},
-        buyer_gstin=_clean(parsed.buyer_gstin)[0],
+        buyer_gstin=buyer,
+        buyer_gstin_confidence=buyer_confidence,
+        supplier_email=supplier_email,
+        supplier_email_confidence=supplier_email_confidence,
     )
 
 
